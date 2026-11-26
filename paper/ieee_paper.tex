@@ -1,0 +1,274 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{array}
+\title{A Pilot Study of SBOM Generator Coverage in Container Images}
+\author{\IEEEauthorblockN{Rahul Raman}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\IIIT Bangalore}
+\and
+\IEEEauthorblockN{Yuvraj Deshmukh}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\IIIT Bangalore}
+\and
+\IEEEauthorblockN{Aman Tiwari}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\IIIT Bangalore}
+\and
+\IEEEauthorblockN{B. Thangaraju}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\IIIT Bangalore}}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Software bills of materials (SBOMs) support vulnerability management only when their component inventories are sufficiently complete and their identifiers are interpretable. This paper reports a reproducible pilot comparison of Syft, Trivy, and cdxgen using CycloneDX JSON across nine digest-pinned container images. Independent inventories were collected from Debian and Alpine package databases, installed Python distribution metadata, Maven coordinates in JAR files, and application package metadata. The combined reference set contains 1,878 image--component identities. Pooled recall was 0.999 for Syft, 0.997 for Trivy, and 1.000 for cdxgen; pooled strict precision was 0.999, 1.000, and 0.853, respectively. cdxgen's 324 unmatched OS source-name records map to installed binary packages with matching versions; Syft has one additional Java runtime-archive identity, and Syft and Trivy miss two and five Juice Shop reference components, respectively. Five Juice Shop matches from Syft and cdxgen lack versions and are separately flagged. Two repeated scans of each Python and Java controlled image produced identical normalized component/PURL sets for all six tool--image pairs. These findings show that identifier granularity and inventory scope affect measured accuracy; they do not establish a general tool ranking. This remains a pilot, and its independent inventory is still being audited.
+\end{abstract}
+
+\begin{IEEEkeywords}
+software bill of materials, container security, SBOM quality, Syft, Trivy, cdxgen, package URL, ground truth
+\end{IEEEkeywords}
+
+\section{Introduction}
+Container images combine operating-system packages, language runtimes, application dependencies, and files that may not appear in package-manager databases. An image-derived SBOM can therefore differ from one generated from a source repository or dependency manifest. This affects vulnerability matching, provenance analysis, and compliance. The NTIA minimum SBOM elements include component names, versions, identifiers, and dependency relationships~\cite{ntia}; CycloneDX represents such data in a structured format~\cite{cyclonedx}. Syntactic validity alone does not establish inventory completeness or identity accuracy.
+
+Empirical studies have found that SBOM generators produce different inventories and omit dependencies~\cite{yu,rabbiNpm,cofano,rabbiRust,wu}. Java studies further show that build import, dynamic loading, and packaged archives affect detection~\cite{wu,jbomaudit}. Most directly, Hyun \emph{et al.} compare Syft and Trivy across 20 container images and show that PURL normalization and inventory scope change comparison outcomes~\cite{hyun}. This paper does not claim to be the first container-image SBOM comparison.
+
+We report a narrower, controlled three-generator pilot. We compare Syft, Trivy, and cdxgen on the same immutable image digests; assemble reference inventories independently of the evaluated tools; add known Python-wheel and Maven-JAR fixtures; and preserve source-package aliases as a separate mismatch category. The main questions are: (1) Do the generators identify known Python and Maven fixture packages? (2) Which unmatched records are explained by identifier granularity or verified image contents? (3) Are normalized outputs stable across repeated scans?
+
+The current paper analyzes fresh scans of all nine configured images, with repeat scans limited to the controlled Python and Java fixtures. Dependency-edge correctness, field completeness, resource cost, and vulnerability impact have not been measured. Contributions are limited to the reproducible pilot protocol, controlled cross-ecosystem fixtures, an expanded image-level comparison, and evidence-backed mismatch categories.
+
+\section{Related Work}
+Yu \emph{et al.} used differential analysis across 7,876 projects to identify inconsistencies and omissions in metadata-based generators~\cite{yu}. Rabbi \emph{et al.} compared tools on npm projects and found tool-dependent variation in component data and dependency detection~\cite{rabbiNpm}; later work studied Rust SBOM tools~\cite{rabbiRust}. Cofano \emph{et al.} found that Python metadata conventions and project configuration influence SBOM quality~\cite{cofano}. For Java, Wu \emph{et al.} examined build-tool import, dynamic loading, and source imports across 152 projects~\cite{wu}; JBomAudit compared published SBOMs with JAR contents and identified omissions~\cite{jbomaudit}. These source/build-oriented studies motivate an image-level reference inventory that includes OS packages and language artifacts.
+
+Hyun \emph{et al.} provide the closest precedent, comparing Syft and Trivy on 20 container images while studying PURL normalization, installed versus declared packages, and shared libraries~\cite{hyun}. Our pilot adds cdxgen and controlled PyPI/Maven fixture identities, while retaining independent image evidence and reporting Debian source aliases. Its sample is much smaller and the incremental contribution is correspondingly narrow.
+
+SBOM quality also affects downstream security conclusions. Benedetti \emph{et al.} report that generator differences can change Python vulnerability assessments~\cite{benedetti}; O'Donoghue \emph{et al.} analyze vulnerability findings across SBOM collections~\cite{odonoghue}; JBomAudit connects Java SBOM omissions to security exposure~\cite{jbomaudit}. These findings motivate future vulnerability analysis with a fixed scanner and database snapshot. Code-level component trees offer another source-analysis approach~\cite{kong}. Surveys and stakeholder studies discuss tool capabilities, adoption, and quality concerns~\cite{arora,sehgal,xia,stalnaker,landscape,slr}.
+
+Across these studies, the evaluation target varies: source manifests, build graphs, generated SBOM files, or installed artifacts. Each target answers a different question. A manifest can describe declared dependencies that are absent from the final image, while filesystem inspection can find installed packages without demonstrating that the application uses them. Java archive audits highlight the same boundary between a component declaration and an artifact physically present in a deliverable. Container-image comparisons therefore need to state both their observation boundary and their matching rule. In this pilot, the boundary is package metadata and selected archive metadata extracted from the image filesystem; the outcome is inventory identity coverage, not dependency reachability or runtime use. This framing complements source-oriented studies and avoids treating agreement among generators as independent proof of completeness. The related empirical work also motivates keeping vulnerability results separate: the effect of a missed or differently named component depends on the scanner's matching behavior and vulnerability database, neither of which is evaluated here.
+
+\section{Method}
+\subsection{Corpus and controlled fixtures}
+The nine-image linux/arm64 corpus contains Alpine and Debian baselines; Python 3.12, Node.js 22, and Java 21 baselines; OWASP Juice Shop; and controlled Node.js, Python, and Java images. All nine were freshly scanned on November 26, 2026, with the same versions of all three tools. The Python base and derivative use Debian Bookworm; the Java pair uses Eclipse Temurin 21 JRE on Ubuntu Jammy; and the Node.js pair uses Debian Bookworm. The controlled Python image installs a locally built wheel, \texttt{sbom-fixture-lib==1.0.0}. The controlled Java image adds a small JAR with Maven coordinates \texttt{org.example:sbom-fixture-lib:1.0.0}. The controlled Node.js image contains a locked application dependency set. These fixtures test metadata discovery in addition to baseline images; they are not representative of all production dependency graphs. Juice Shop's exact source release has not yet been tied to its pinned digest, limiting interpretation of its reference inventory.
+
+Table~\ref{tab:corpus} details the independent inventory by ecosystem after deduplicating identical ecosystem/name/version tuples within each image. The nine image-level counts sum to 776 OS-package identities and 1,102 language-package identities. This distribution is uneven: the Node.js and Juice Shop references account for much of the application-package inventory, while the base images exercise mostly OS package databases.
+
+\begin{table*}[t]
+\caption{Reference-inventory composition by image. Counts are unique present identities after within-image deduplication.}
+\label{tab:corpus}
+\centering
+\small
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Image & APK & Debian & npm & PyPI & Maven \\
+\midrule
+Alpine baseline & 16 & 0 & 0 & 0 & 0 \\
+Debian baseline & 0 & 88 & 0 & 0 & 0 \\
+Python baseline & 0 & 105 & 0 & 1 & 0 \\
+Python fixture & 0 & 105 & 0 & 2 & 0 \\
+Node.js baseline & 0 & 88 & 187 & 0 & 0 \\
+Node.js fixture & 0 & 88 & 256 & 0 & 0 \\
+Java baseline & 0 & 143 & 0 & 0 & 0 \\
+Java fixture & 0 & 143 & 0 & 0 & 1 \\
+Juice Shop & 0 & 0 & 655 & 0 & 0 \\
+\midrule
+Sum of image identities & 16 & 760 & 1,098 & 3 & 1 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Tools and execution}
+The tested versions were Syft 1.54.1, Trivy 0.75.0, and cdxgen 13.0.0; Docker Engine was 29.4.2. Each tool generated CycloneDX JSON from the same immutable digest for each image. The first-pass corpus comprised 27 tool--image scans (nine images times three tools). A separate run repeated each tool twice on the controlled Python and Java images, adding 12 SBOM outputs; the two repeat outputs form six tool--image repeatability pairs. Tool and image details are recorded in timestamped manifests. Trivy's CycloneDX generation did not include vulnerability scanning. The initial 12 Python/Java outputs and the subsequent 15 scans of the remaining five images used identical tool versions and platform settings.
+
+\subsection{Reference inventory and matching}
+The reference inventory was collected independently of the evaluated generators: Debian identities and versions from \texttt{/var/lib/dpkg/status}; Alpine identities from the installed APK database; Python identities from installed \texttt{.dist-info/METADATA} or \texttt{.egg-info/PKG-INFO}; Maven coordinates from \texttt{META-INF/maven/.../pom.properties} in JAR files; and Node package identities from installed package metadata. Inventory evidence is collected from exported image filesystems, not from any tested generator. Metrics count unique ecosystem/name/version identities per image. Multiple copies of the same identity within an image count once. Presence of metadata or an archive is evidence of image contents, not proof that the application executed or used it.
+
+Matching first uses exact PURL and then normalized ecosystem, name, and version. PyPI names are canonicalized; Maven group and artifact are combined; npm scoped names retain their scope. Name-only matches are weak and are reported separately. A predicted Debian source-package name is classified as a source alias when the independent binary package record identifies the same source name and version. Alpine APK origin names are treated analogously when installed APK metadata links origin and binary name at matching versions. Strict precision, recall, and F1 are computed as $TP/(TP+FP)$, $TP/(TP+FN)$, and their harmonic mean. Alias counts remain visible and are not silently converted to strict matches. Records matched without a version contribute to identity coverage where ecosystem and name agree, but are flagged and do not establish version accuracy. Metrics are conditional on the current inventory and matching policy.
+
+\subsection{Repeatability}
+For each controlled-image/tool pair, the two scan outputs were compared as sets of normalized ecosystem, name, version, and PURL tuples. This checks same-host, same-version identity-set stability; it does not establish cross-host or long-term reproducibility.
+
+\section{Results}
+\subsection{Coverage and strict metrics}
+The present-state inventory contained 1,878 image--component identities across the nine images: 16 Alpine, 88 Debian, 106 and 107 Python base/fixture, 275 and 344 Node base/fixture, 143 and 144 Java base/fixture, and 655 Juice Shop identities. Syft matched 1,876, Trivy 1,873, and cdxgen 1,878 of the corresponding identities. Syft missed two Juice Shop identities, Trivy missed five, and cdxgen missed none; all other references were matched. Table~\ref{tab:metrics} reports each image/tool result and Fig.~\ref{fig:f1} shows strict F1.
+
+Pooling image-level counts gives Syft precision 0.9995, recall 0.9989, and F1 0.9992; Trivy precision 1.0000, recall 0.9973, and F1 0.9987; and cdxgen strict precision 0.8529, recall 1.0000, and F1 0.9200. The pooled calculation treats each image identity as a separate observation, even when the same package occurs in multiple images. Table~\ref{tab:pooled} makes the denominator visible, and Fig.~\ref{fig:pooled} visualizes how cdxgen's unmatched aliases affect precision while leaving measured recall unchanged.
+
+\begin{table}[t]
+\caption{Pooled strict metrics across 1,878 image--component identities.}
+\label{tab:pooled}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Tool & TP & Alias & Other FP & FN & Precision & Recall \\
+\midrule
+Syft & 1,876 & 0 & 1 & 2 & 0.9995 & 0.9989 \\
+Trivy & 1,873 & 0 & 0 & 5 & 1.0000 & 0.9973 \\
+cdxgen & 1,878 & 324 & 0 & 0 & 0.8529 & 1.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\caption{Aggregate matches by package ecosystem (image-level identities; repeated packages across images are counted per image).}
+\label{tab:ecosystem}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Ecosystem & Ref. & Syft TP & Syft FN & Syft other FP & Trivy TP & Trivy FN & cdxgen TP & cdxgen aliases \\
+\midrule
+APK & 16 & 16 & 0 & 0 & 16 & 0 & 16 & 4 \\
+Debian & 760 & 760 & 0 & 0 & 760 & 0 & 760 & 320 \\
+npm & 1,098 & 1,096 & 2 & 0 & 1,093 & 5 & 1,098 & 0 \\
+PyPI & 3 & 3 & 0 & 0 & 3 & 0 & 3 & 0 \\
+Maven & 1 & 1 & 0 & 1 & 1 & 0 & 1 & 0 \\
+\midrule
+Total & 1,878 & 1,876 & 2 & 1 & 1,873 & 5 & 1,878 & 324 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Controlled-image deltas}
+The controlled images provide a paired check of whether the tools report packages introduced by a known image change. Relative to its baseline, the Python fixture adds one PyPI identity, the Java fixture adds one Maven identity, and the Node.js fixture adds 69 npm identities. All three generators matched every added identity in this corpus. This controlled result is stronger evidence of detection for these specific additions than a comparison on unrelated images, but it does not test whether a tool finds every transitive dependency or handles other versions and packaging layouts.
+
+\begin{table}[t]
+\caption{Added identities in controlled images and whether each tool matched the additions.}
+\label{tab:fixtures}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrccc}
+\toprule
+Pair & Base & Fixture & Added & Syft & Trivy / cdxgen \\
+\midrule
+Python (PyPI) & 106 & 107 & 1 & 1/1 & 1/1 \\
+Java (Maven) & 143 & 144 & 1 & 1/1 & 1/1 \\
+Node.js (npm) & 275 & 344 & 69 & 69/69 & 69/69 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/pooled_metrics.pdf}
+\caption{Micro-averaged strict precision, recall, and F1 across the 1,878 image--component identities.}
+\label{fig:pooled}
+\end{figure}
+
+\begin{table*}[t]
+\caption{Per-image component results across the nine-image fresh scan (reference state: present). Precision and F1 treat source aliases as strict false positives.}
+\label{tab:metrics}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llrrrrrrrr}
+\toprule
+Image & Tool & Ref. & TP & Aliases & Other FP & FN & P & R & F1 \\
+\midrule
+Alpine & Syft & 16 & 16 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Alpine & Trivy & 16 & 16 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Alpine & cdxgen & 16 & 16 & 4 & 0 & 0 & 0.800 & 1.000 & 0.889 \\
+Debian & Syft & 88 & 88 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Debian & Trivy & 88 & 88 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Debian & cdxgen & 88 & 88 & 38 & 0 & 0 & 0.698 & 1.000 & 0.822 \\
+Python base & Syft & 106 & 106 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Python base & Trivy & 106 & 106 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Python base & cdxgen & 106 & 106 & 45 & 0 & 0 & 0.702 & 1.000 & 0.825 \\
+Python fixture & Syft & 107 & 107 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Python fixture & Trivy & 107 & 107 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Python fixture & cdxgen & 107 & 107 & 45 & 0 & 0 & 0.704 & 1.000 & 0.826 \\
+Node base & Syft & 275 & 275 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Node base & Trivy & 275 & 275 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Node base & cdxgen & 275 & 275 & 38 & 0 & 0 & 0.879 & 1.000 & 0.935 \\
+Node fixture & Syft & 344 & 344 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Node fixture & Trivy & 344 & 344 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Node fixture & cdxgen & 344 & 344 & 38 & 0 & 0 & 0.901 & 1.000 & 0.948 \\
+Java base & Syft & 143 & 143 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Java base & Trivy & 143 & 143 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Java base & cdxgen & 143 & 143 & 58 & 0 & 0 & 0.711 & 1.000 & 0.831 \\
+Java fixture & Syft & 144 & 144 & 0 & 1 & 0 & 0.993 & 1.000 & 0.997 \\
+Java fixture & Trivy & 144 & 144 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+Java fixture & cdxgen & 144 & 144 & 58 & 0 & 0 & 0.713 & 1.000 & 0.832 \\
+Juice Shop & Syft & 655 & 653 & 0 & 0 & 2 & 1.000 & 0.997 & 0.998 \\
+Juice Shop & Trivy & 655 & 650 & 0 & 0 & 5 & 1.000 & 0.992 & 0.996 \\
+Juice Shop & cdxgen & 655 & 655 & 0 & 0 & 0 & 1.000 & 1.000 & 1.000 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.86\textwidth]{figures/strict_f1.pdf}
+\caption{Strict identity F1 by image and generator. Lower cdxgen scores largely correspond to source-name aliases; see Table~\ref{tab:metrics}.}
+\label{fig:f1}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/mismatch_classes.pdf}
+\caption{Mismatch counts over nine images. cdxgen has 324 version-matched source aliases; the right panel shows one other Syft extra and seven missed references across Syft/Trivy.}
+\label{fig:mismatch}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.86\textwidth]{figures/sbom_record_counts.pdf}
+\caption{Total component records in the first CycloneDX output per tool and image (log scale). These totals include tool-specific record classes and are output volume, not accuracy scores.}
+\label{fig:volume}
+\end{figure*}
+
+\subsection{Interpretation of unmatched records}
+The cdxgen strict per-image F1 ranges from 0.822 to 1.000. Its 324 strict extras across eight images are classified as source-name aliases with matching versions; this includes Alpine APK origins and Debian/Ubuntu source packages. If these evidenced aliases were counted as matches, alias-adjusted precision would be 1.000 in this dataset. That alternative answers a different question, so the paper reports strict precision separately and presents the alias count directly (Fig.~\ref{fig:mismatch}).
+
+The single Syft extra on the controlled Java image is \texttt{jrt-fs}, version 21.0.12.1, with PURL \texttt{pkg:maven/jrt-fs/jrt-fs@21.0.12.1}. The file \texttt{/opt/java/openjdk/lib/jrt-fs.jar} and its manifest version were verified in the image, but the manifest does not establish the Maven coordinates emitted by the SBOM. It is therefore a verified archive with an unresolved Maven identity, rather than evidence of a nonexistent component. All three tools identified the known fixture wheel and JAR using the expected ecosystem and version.
+
+The raw CycloneDX outputs differ substantially in record volume (Fig.~\ref{fig:volume}). Across the nine images, Syft produced 3,348--5,007 component records for the Debian/Ubuntu application images and 98 for Alpine; Trivy produced 17--709; cdxgen produced 102--2,176. For example, the Juice Shop outputs contained 2,676 Syft, 709 Trivy, and 1,035 cdxgen records. These totals reflect different record scopes, including file and package evidence in some generators, and should not be interpreted directly as completeness or accuracy.
+
+\subsection{Repeatability}
+For all six tool--image pairs in the controlled subset, repeat 1 and repeat 2 produced identical normalized component/PURL sets: 6/6 pairs had set equality (Jaccard similarity 1.0). The check excludes descriptive fields, licenses, dependency edges, and vulnerability results.
+
+\section{Discussion}
+The controlled fixtures show that all three generators detected the known Python and Maven package identities in this setup. This validates the testbed's basic discovery path, not broad ecosystem performance. The more informative difference is how a strict identity comparison handles OS source names. Reporting cdxgen's aliases separately preserves both facts: its names differ from the installed binary names, and the independent package database links them to matching source packages and versions.
+
+The Java \texttt{jrt-fs} record demonstrates that the reference inventory is incomplete for generic runtime archives. A stronger benchmark should enumerate manifest-identified Java archives and explicitly distinguish package-manager identities, artifact-file identities, and source dependencies. The recent 20-image Syft/Trivy comparison also means this work's novelty is incremental: adding cdxgen and controlled Python/Maven fixtures with evidence-backed mismatch classes. The pilot does not establish precedence or a generally superior tool.
+
+Prior studies show that SBOM differences can alter vulnerability assessment~\cite{benedetti,odonoghue,jbomaudit}. Vulnerability impact remains unmeasured here. A follow-on study should submit each generated SBOM to the same vulnerability scanner with a fixed database snapshot, preserve scanner and database versions, and trace each vulnerability to its matched component. Vulnerability totals should remain separate from inventory precision and recall.
+
+\subsection{Implications for SBOM evaluation}
+The pilot suggests several practical choices for future comparative evaluations. First, define the inventory target before scoring. The present-state policy used here asks whether package metadata is in the image; a declared-dependency study or an observed-runtime study would require a different reference set and different claims. Second, build that reference from evidence independent of the generators and preserve the evidence path. Package-manager databases and artifact metadata support presence claims, while source manifests support declared-dependency claims. The distinction matters because installation does not establish runtime use.
+
+Third, preserve alternate identities as an explicit outcome. cdxgen's 324 version-matched source aliases would appear as ordinary false positives under exact name matching, despite their link to installed binary packages. Conversely, automatically forgiving all name differences could merge unrelated packages. A useful report therefore retains strict results, publishes alias evidence, and makes any adjusted score a separate sensitivity analysis. Fourth, stratify results by ecosystem and image. The aggregate recall near one coexists with seven Juice Shop misses and a Java archive false positive; a single pooled score obscures both. Reporting counts as well as precision and recall also reveals when a high score rests on a small inventory.
+
+Finally, report what an SBOM contains separately from whether it is accurate. The raw component-record totals differed by orders of magnitude, but records include different scopes and cannot serve as a completeness proxy without classification. Repeat scans should likewise compare normalized identity sets while documenting which descriptive fields and dependency edges are excluded. These recommendations are grounded in the observed cases and should be treated as a protocol to evaluate in a larger, multi-architecture corpus, rather than as a validated standard.
+
+\section{Threats to Validity}
+\textbf{Construct validity:} the inventory covers selected OS package databases, Python and Node metadata, and Maven coordinates in JARs; it does not fully inventory every runtime archive, native library, vendored file, or language ecosystem. Presence does not imply use. Five Juice Shop matches lack a version, and the exact source release for its digest is unresolved. Normalization and strict alias policy affect measured precision. \textbf{Internal validity:} fixtures are small metadata-recognition tests, the Java fixture is not a production dependency graph, and only one matching policy was used. Manual archive inspection addressed the \texttt{jrt-fs} record but is not a full audit of every mismatch. Two repeat scans do not characterize long-term stability. \textbf{External validity:} fresh results cover nine linux/arm64 images and one version of each tool. Findings may differ on other distributions, architectures, application layouts, and tool versions. \textbf{Conclusion validity:} metrics are descriptive and conditional on the current ground truth. No hypothesis tests, confidence intervals, dependency-edge metrics, field-completeness analysis, performance comparison, or vulnerability-impact analysis have been completed.
+
+\section{Conclusion}
+This pilot compared Syft, Trivy, and cdxgen on nine digest-pinned container images. All tools matched the controlled Python wheel and Maven JAR; across the full present-state inventory, measured recall was at least 0.997. cdxgen's strict precision was reduced by 324 version-matched source-name aliases; Syft emitted one Java runtime archive under a Maven identity that could not be confirmed, and Syft/Trivy missed two/five Juice Shop references. Repeated scans on the controlled Python and Java images yielded identical normalized identity sets. The results show that SBOM quality measurements depend on the ground-truth boundary and identifier policy. Further work should audit Java runtime archives and Juice Shop provenance, expand repeatability across the corpus, measure dependency and field quality, and evaluate vulnerability impact with a fixed scanner/database. The findings remain preliminary and do not establish a generally best generator.
+
+\footnotesize
+\begin{thebibliography}{18}
+\bibitem{ntia} National Telecommunications and Information Administration, \emph{The Minimum Elements for a Software Bill of Materials (SBOM)}. U.S. Department of Commerce, 2021. [Online]. Available: \url{https://www.ntia.gov/sites/default/files/publications/sbom_minimum_elements_report_0.pdf}
+\bibitem{cyclonedx} Ecma International, \emph{ECMA-424: CycloneDX Bill of Materials Specification}, 1st ed., 2024. [Online]. Available: \url{https://ecma-international.org/publications-and-standards/standards/ecma-424/}
+\bibitem{yu} S. Yu, W. Song, X. Hu, and H. Yin, ``On the correctness of metadata-based SBOM generation: A differential analysis approach,'' in \emph{Proc. 54th IEEE/IFIP Int. Conf. Dependable Systems and Networks}, 2024, pp. 29--36, doi: 10.1109/DSN58291.2024.00018.
+\bibitem{rabbiNpm} M. F. Rabbi, A. I. Champa, C. Nachuma, and M. F. Zibran, ``SBOM generation tools under microscope: A focus on the npm ecosystem,'' in \emph{Proc. ACM/SIGAPP Symp. Applied Computing}, 2024, pp. 1233--1241, doi: 10.1145/3605098.3635927.
+\bibitem{cofano} S. Cofano, G. Benedetti, and M. Dell'Amico, ``SBOM generation tools in the Python ecosystem: An in-detail analysis,'' in \emph{Proc. IEEE 23rd Int. Conf. Trust, Security and Privacy in Computing and Communications}, 2024, pp. 427--434, doi: 10.1109/TrustCom63139.2024.00077.
+\bibitem{rabbiRust} M. F. Rabbi, A. I. Champa, and M. F. Zibran, ``Claim vs. capability: A comparative analysis of the SBOM generation tools for Rust projects,'' in \emph{Proc. 40th ACM/SIGAPP Symp. Applied Computing}, 2025, pp. 1712--1720, doi: 10.1145/3672608.3707940.
+\bibitem{wu} M. Wu, Y. Zhao, X. Hu, X. Zhan, S. Li, and X. Xia, ``More than meets the eye: On evaluating SBOM tools in Java,'' \emph{ACM Trans. Software Engineering and Methodology}, vol. 35, no. 7, Art. 180, 2026, doi: 10.1145/3766073.
+\bibitem{jbomaudit} Y. Xiao, D. Kirat, D. L. Schales, J. Jang, L. Xing, and X. Liao, ``JBomAudit: Assessing the landscape, compliance, and security implications of Java SBOMs,'' in \emph{Proc. Network and Distributed System Security Symp.}, 2025, doi: 10.14722/ndss.2025.240322.
+\bibitem{hyun} H. Hyun, S. Gu, D. Park, and S. Kim, ``An empirical study on the comparability and interpretation of container image SBOMs,'' \emph{The Transactions of the Korea Information Processing Society}, vol. 15, no. 7, pp. 571--584, 2026. [Online]. Available: \url{https://www.kci.go.kr/kciportal/landing/article.kci?arti_id=ART003366653}
+\bibitem{benedetti} G. Benedetti, S. Cofano, A. Brighente, and M. Conti, ``The impact of SBOM generators on vulnerability assessment in Python: A comparison and a novel approach,'' in \emph{Applied Cryptography and Network Security}, LNCS 15826, 2025, pp. 487--509, doi: 10.1007/978-3-031-95764-2\_19.
+\bibitem{odonoghue} E. O'Donoghue, A. M. Reinhold, and C. Izurieta, ``Assessing security risks of software supply chains using software bill of materials,'' in \emph{Proc. IEEE Int. Conf. Software Analysis, Evolution and Reengineering Companion}, 2024, pp. 134--140, doi: 10.1109/SANER-C62648.2024.00023.
+\bibitem{kong} X. Kong, H. Zhuo, X. Miao, W. Huang, and J. Du, ``SBOM generation based on code-level external component trees,'' \emph{Scientific Reports}, vol. 15, Art. 45277, 2025, doi: 10.1038/s41598-025-29762-0.
+\bibitem{arora} A. Arora, V. L. Wright, and C. Garman, ``SoK: A framework for and analysis of software bill of materials tools,'' Idaho National Laboratory, Tech. Rep. INL/JOU-22-68388, 2022, doi: 10.2172/2204407.
+\bibitem{sehgal} V. V. Sehgal and P. S. Ambili, ``A taxonomy and survey of software bill of materials generation approaches,'' in \emph{Communications in Computer and Information Science}, 2024, doi: 10.1007/978-3-031-50815-8\_3.
+\bibitem{xia} B. Xia, T. Bi, Z. Xing, Q. Lu, and L. Zhu, ``An empirical study on software bill of materials: Where we stand and the road ahead,'' in \emph{Proc. IEEE/ACM 45th Int. Conf. Software Engineering}, 2023, doi: 10.1109/ICSE48619.2023.00219.
+\bibitem{stalnaker} T. Stalnaker, N. Wintersgill, O. Chaparro, M. Di Penta, D. M. German, and D. Poshyvanyk, ``BOMs away! Inside the minds of stakeholders: A comprehensive study of bills of materials for software systems,'' in \emph{Proc. IEEE/ACM 46th Int. Conf. Software Engineering}, 2024, doi: 10.1145/3597503.3623347.
+\bibitem{landscape} C. Enoch \emph{et al.}, ``A landscape study of open source and proprietary tools for software bill of materials,'' arXiv:2402.11151, 2024.
+\bibitem{slr} E. O'Donoghue \emph{et al.}, ``Software bill of materials in software supply chain security: A systematic literature review,'' arXiv:2506.03507, 2025.
+\end{thebibliography}
+\end{document}
